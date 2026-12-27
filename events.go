@@ -391,14 +391,7 @@ func runEventsCreate(ctx context.Context, conn *gwcli.CmdG, calendarID string, o
 		if err != nil {
 			return fmt.Errorf("failed to parse reminders: %w", err)
 		}
-		// UseDefault=false must be sent explicitly: the client library omits
-		// zero-valued fields, and the API rejects overrides with a 400 unless
-		// useDefault is false.
-		event.Reminders = &calendar.EventReminders{
-			UseDefault:      false,
-			Overrides:       overrides,
-			ForceSendFields: []string{"UseDefault"},
-		}
+		event.Reminders = reminderOverrides(overrides)
 	}
 
 	// Handle color
@@ -471,6 +464,48 @@ func runEventsQuickAdd(ctx context.Context, conn *gwcli.CmdG, calendarID, text s
 	out.writeMessage(fmt.Sprintf("ID: %s", createdEvent.Id))
 
 	return nil
+}
+
+// reminderOverrides builds a reminders block that uses exactly the given
+// overrides; an empty set means no reminders at all. Both fields are sent
+// explicitly: the client library omits zero values, and the API rejects
+// overrides with a 400 unless useDefault is false.
+func reminderOverrides(overrides []*calendar.EventReminder) *calendar.EventReminders {
+	return &calendar.EventReminders{
+		UseDefault:      false,
+		Overrides:       overrides,
+		ForceSendFields: []string{"UseDefault", "Overrides"},
+	}
+}
+
+// remindersPatch returns the reminders block to patch, or nil to leave the event's
+// reminders alone.
+func (o updateEventOptions) remindersPatch() (*calendar.EventReminders, error) {
+	modes := 0
+	for _, set := range []bool{len(o.reminders) > 0, o.clearReminders, o.defaultReminders} {
+		if set {
+			modes++
+		}
+	}
+	if modes > 1 {
+		return nil, fmt.Errorf("--reminder, --clear-reminders and --default-reminders are mutually exclusive")
+	}
+
+	switch {
+	case len(o.reminders) > 0:
+		overrides, err := parseReminders(o.reminders)
+		if err != nil {
+			return nil, fmt.Errorf("failed to parse reminders: %w", err)
+		}
+		return reminderOverrides(overrides), nil
+	case o.clearReminders:
+		return reminderOverrides([]*calendar.EventReminder{}), nil
+	case o.defaultReminders:
+		// A patch merges objects, so overrides already on the event must be
+		// nulled or they would be sent alongside useDefault:true.
+		return &calendar.EventReminders{UseDefault: true, NullFields: []string{"Overrides"}}, nil
+	}
+	return nil, nil
 }
 
 // parseReminders parses a list of reminder specifications.
@@ -678,6 +713,10 @@ type updateEventOptions struct {
 	start       string
 	end         string
 	colorID     string
+
+	reminders        []string // replaces the event's whole override set
+	clearReminders   bool     // no reminders at all, calendar defaults included
+	defaultReminders bool     // back to the calendar's defaults
 }
 
 // runEventsUpdate updates an existing event via PATCH.
@@ -722,6 +761,15 @@ func runEventsUpdate(ctx context.Context, conn *gwcli.CmdG, calendarID, eventID 
 	}
 	if opts.colorID != "" {
 		event.ColorId = opts.colorID
+		hasChanges = true
+	}
+
+	reminders, err := opts.remindersPatch()
+	if err != nil {
+		return err
+	}
+	if reminders != nil {
+		event.Reminders = reminders
 		hasChanges = true
 	}
 

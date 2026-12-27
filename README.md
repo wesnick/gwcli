@@ -685,6 +685,9 @@ gwcli events quickadd "Team standup every Monday at 9am"
 # Update an event
 gwcli events update <event-id> --summary "Updated Title"
 gwcli events update <event-id> --location "Room B"
+gwcli events update <event-id> --reminder "1w popup"   # replaces existing reminders
+gwcli events update <event-id> --clear-reminders
+gwcli events update <event-id> --default-reminders
 
 # Delete an event
 gwcli events delete <event-id>
