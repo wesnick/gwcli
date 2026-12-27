@@ -463,6 +463,10 @@ type CLI struct {
 			Start       string `name:"start" help:"New start time (RFC3339)"`
 			End         string `name:"end" help:"New end time (RFC3339)"`
 			ColorID     string `name:"color" help:"New event color ID"`
+
+			Reminders        []string `name:"reminder" short:"r" help:"Replace the event's reminders (repeatable; e.g., '15m popup', '1h email')"`
+			ClearReminders   bool     `name:"clear-reminders" help:"Remove all reminders, including the calendar's defaults"`
+			DefaultReminders bool     `name:"default-reminders" help:"Go back to the calendar's default reminders"`
 		} `cmd:"" help:"Update an event"`
 
 		Delete struct {
@@ -1425,12 +1429,15 @@ func main() {
 			os.Exit(3)
 		}
 		opts := updateEventOptions{
-			summary:     cli.Events.Update.Summary,
-			description: cli.Events.Update.Description,
-			location:    cli.Events.Update.Location,
-			start:       cli.Events.Update.Start,
-			end:         cli.Events.Update.End,
-			colorID:     cli.Events.Update.ColorID,
+			summary:          cli.Events.Update.Summary,
+			description:      cli.Events.Update.Description,
+			location:         cli.Events.Update.Location,
+			start:            cli.Events.Update.Start,
+			end:              cli.Events.Update.End,
+			colorID:          cli.Events.Update.ColorID,
+			reminders:        cli.Events.Update.Reminders,
+			clearReminders:   cli.Events.Update.ClearReminders,
+			defaultReminders: cli.Events.Update.DefaultReminders,
 		}
 		if err := runEventsUpdate(cmdCtx, conn, cli.Events.Update.CalendarID,
 			cli.Events.Update.EventID, opts, out); err != nil {

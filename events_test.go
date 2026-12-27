@@ -1875,3 +1875,132 @@ func TestRunEventsConflicts(t *testing.T) {
 		t.Errorf("expected 1 conflict, got %d", len(result))
 	}
 }
+
+// captureEventRequest returns a fake connection that records the last request
+// body sent to the Calendar API.
+func captureEventRequest(t *testing.T, body *string) *gwcli.CmdG {
+	t.Helper()
+	conn, err := gwcli.NewFake(&http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			b, err := io.ReadAll(req.Body)
+			if err != nil {
+				return nil, err
+			}
+			*body = string(b)
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     make(http.Header),
+				Body:       io.NopCloser(strings.NewReader(`{"id": "event1", "summary": "Event"}`)),
+			}, nil
+		}),
+	})
+	if err != nil {
+		t.Fatalf("NewFake() error = %v", err)
+	}
+	return conn
+}
+
+func requestReminders(t *testing.T, body string) string {
+	t.Helper()
+	var sent map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(body), &sent); err != nil {
+		t.Fatalf("failed to unmarshal request body %q: %v", body, err)
+	}
+	return string(sent["reminders"])
+}
+
+func TestRunEventsUpdateReminders(t *testing.T) {
+	tests := []struct {
+		name    string
+		opts    updateEventOptions
+		want    string
+		wantErr string
+	}{
+		{
+			name: "replace",
+			opts: updateEventOptions{reminders: []string{"1w popup", "0m email"}},
+			want: `{"overrides":[{"method":"popup","minutes":10080},{"method":"email","minutes":0}],"useDefault":false}`,
+		},
+		{
+			name: "clear",
+			opts: updateEventOptions{clearReminders: true},
+			want: `{"overrides":[],"useDefault":false}`,
+		},
+		{
+			name: "default",
+			opts: updateEventOptions{defaultReminders: true},
+			want: `{"overrides":null,"useDefault":true}`,
+		},
+		{
+			name: "untouched",
+			opts: updateEventOptions{summary: "New"},
+			want: "",
+		},
+		{
+			name:    "exclusive",
+			opts:    updateEventOptions{reminders: []string{"15m"}, clearReminders: true},
+			wantErr: "mutually exclusive",
+		},
+		{
+			name:    "invalid spec",
+			opts:    updateEventOptions{reminders: []string{"15m pager"}},
+			wantErr: "failed to parse reminders",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var body string
+			conn := captureEventRequest(t, &body)
+			out := &outputWriter{json: true, writer: io.Discard}
+
+			err := runEventsUpdate(context.Background(), conn, "primary", "event1", tt.opts, out)
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("runEventsUpdate() error = %v, want it to contain %q", err, tt.wantErr)
+				}
+				if body != "" {
+					t.Errorf("request was sent despite the error: %s", body)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("runEventsUpdate() error = %v", err)
+			}
+			if got := requestReminders(t, body); got != tt.want {
+				t.Errorf("reminders sent = %s, want %s", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestRunEventsCreateReminders(t *testing.T) {
+	base := createEventOptions{
+		summary:   "Holiday",
+		start:     "2027-01-15",
+		end:       "2027-01-16",
+		allDay:    true,
+		attendees: []string{"guest@example.com"},
+	}
+	for _, tt := range []struct {
+		name      string
+		reminders []string
+		want      string
+	}{
+		{"all-day with attendee and reminder", []string{"1w popup"},
+			`{"overrides":[{"method":"popup","minutes":10080}],"useDefault":false}`},
+		{"no reminder leaves the calendar default", nil, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var body string
+			conn := captureEventRequest(t, &body)
+			opts := base
+			opts.reminders = tt.reminders
+			if err := runEventsCreate(context.Background(), conn, "primary", opts, &outputWriter{json: true, writer: io.Discard}); err != nil {
+				t.Fatalf("runEventsCreate() error = %v", err)
+			}
+			if got := requestReminders(t, body); got != tt.want {
+				t.Errorf("reminders sent = %s, want %s", got, tt.want)
+			}
+		})
+	}
+}

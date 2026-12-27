@@ -1178,6 +1178,9 @@ gwcli events update <calendar-id> <event-id> [flags]
 - `--end <datetime>` - New end time
 - `--location <text>` - New location
 - `--description <text>` - New description
+- `--reminder <spec>` - Replace all of the event's reminders (repeatable; same format as `events create`)
+- `--clear-reminders` - Remove all reminders, including the calendar's defaults
+- `--default-reminders` - Go back to the calendar's default reminders
 - `--json` - Output result as JSON
 
 **Examples:**
@@ -1187,6 +1190,9 @@ gwcli events update event123 --summary "New Title"
 
 # Update location
 gwcli events update event123 --location "Room B"
+
+# Set reminders (replaces the ones already on the event)
+gwcli events update event123 --reminder "1w popup" --reminder "1h email"
 
 # Update from specific calendar
 gwcli events update work@group.calendar.google.com event123 --summary "Updated Meeting"
